@@ -11,10 +11,10 @@ MOSI = 20  # Pin MOSI (GPIO 20)
 CS = 7     # Pin CS (GPIO 7)
 
 # --- Configuration des GPIO pour contrôle du moteur ---
-EXTEND_PWM_PIN = 13
-RETRACT_PWM_PIN = 12
-EXTEND_EN_PIN  = 23
-RETRACT_EN_PIN = 24
+EXTEND_PWM_PIN = 12
+RETRACT_PWM_PIN = 13
+EXTEND_EN_PIN  = 24
+RETRACT_EN_PIN = 23
 
 # Réglage de la fréquence PWM
 PWM_FREQ = 1000  # Fréquence en Hz
@@ -51,20 +51,22 @@ def test_motor():
     # Activer l'extension
     print("Activation de l'extension...")
     extend_pwm.start(DUTY)
-    time.sleep(1)  # Attendre 2 secondes
+    time.sleep(1.5)  # Attendre 2 secondes
 
+    #Desactiver
+    print("Desactivation...")
+    stop()
+    
     # Lire et afficher la position après l'extension
     motor_position = read_motor_position()
     print(f"Position du moteur après extension : {motor_position}")
+    time.sleep(10)
 
-    # Désactiver
-    print("Désactivation...")
-    stop()
-    
+
     # Activer la rétraction
-    #print("Activation de la rétraction...")
-    #retract_pwm.start(DUTY)
-    #time.sleep(1)  # Attendre 2 secondes
+    print("Activation de la rétraction...")
+    retract_pwm.start(DUTY)
+    time.sleep(3)  # Attendre 2 secondes
 
     # Lire et afficher la position après la rétraction
     motor_position = read_motor_position()

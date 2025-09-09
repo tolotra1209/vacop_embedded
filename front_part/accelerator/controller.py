@@ -26,6 +26,7 @@ class AcceleratorController(AbstractController):
 
         # Synchronisation événements CAN
         self.start_event = threading.Event()  # signalé quand 'start' reçu
+        self.restart_event = threading.Event()
         self.ready_ack = False                # devient True quand 'brake_ack' (ou équivalent) reçu
 
         # S'abonne à la réception CAN via le transport
@@ -74,6 +75,11 @@ class AcceleratorController(AbstractController):
             self._print("Start command received.")
             self.start_event.set()
             self.running = True
+        
+        # elif order == "restart":
+        #     self._print("Restart command received.")
+        #     self.restart_event.set()
+        #     self.running = True
 
         elif order == "stop":
             self._print("Stop command received.")
@@ -90,6 +96,13 @@ class AcceleratorController(AbstractController):
             self.running = True
             return True
         return False
+
+    # def wait_for_restart(self):
+    #     if self.restart_event.is_set():
+    #         self.restart_event.clear()   # on consomme l’événement
+    #         self.running = True
+    #         return True
+    #     return False
 
     def update(self):
         #Lit la valeur de la pédale d'accélération, mappe la valeur et l'envoie si elle a changé. 

@@ -34,4 +34,7 @@ bouton_auto_manu = 72
 bouton_reverse = 73
 bouton_park = 74
 
+shutdown = 80
+ack_shutdown = 81
+
 }

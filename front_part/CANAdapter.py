@@ -15,7 +15,8 @@ class CANAdapter:
 
 
     def _on_can(self, device, order, data):
-        self._print(f"[CANAdapter] Dispatch {device=} {order=} {data=}")
+        if self.verbose:
+            self._print(f"[CANAdapter] Dispatch {device=} {order=} {data=}")
         for h in list(self.handlers):
             try:
                 h(device, order, data)
@@ -32,4 +33,4 @@ class CANAdapter:
 
     def _print(self, *args, **kwargs):
         if self.verbose:
-            print("[CANAdapter]", *args, **kwargs)
+            print(*args, **kwargs)

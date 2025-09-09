@@ -55,6 +55,7 @@ class CANManager:
 
         data_bytes = []
         if data is not None:
+            data = int(data)
             while data > 0:
                 data_bytes.insert(0, data & 0xFF)
                 data >>= 8
