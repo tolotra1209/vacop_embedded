@@ -51,7 +51,7 @@ def test_motor():
     # Activer l'extension
     print("Activation de l'extension...")
     extend_pwm.start(DUTY)
-    time.sleep(1)  # Attendre 2 secondes
+    time.sleep(2)  # Attendre 2 secondes
 
     # Lire et afficher la position après l'extension
     motor_position = read_motor_position()

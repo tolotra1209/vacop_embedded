@@ -70,11 +70,30 @@ class DeviceManager:
                     except Exception as e:
                         self._print(f"[WARN] wait_for_start() failed: {e}")
             time.sleep(0.05)
+        
+        # 4) WAIT FOR RESTART
+        # self._print("Waiting for 'restart' from OBU…")
+        # restarted = False
+        # while not restarted and self.running:
+        #     for c in self.controllers:
+        #         if hasattr(c, "wait_for_restart"):
+        #             try:
+        #                 if c.wait_for_restart():
+        #                     restarted = True
+        #                     break
+        #             except Exception as e:
+        #                 self._print(f"[WARN] wait_for_restart() failed: {e}")
+        #     time.sleep(0.05)
 
         if not started:
             self._print("[ERR] Start not received, aborting.")
             self.stop_all()
             return
+
+        # if not restarted:
+        #     self._print("[ERR] Start not received, aborting.")
+        #     self.stop_all()
+        #     return
 
         # 5) MAIN LOOP
         self._print("Main loop started.")
