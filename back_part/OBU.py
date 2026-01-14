@@ -1,32 +1,44 @@
 # File: OBU.py
 # This file is part of the VACOP project.
-# Modified for ROBUSTNESS, SAFETY and INTERRUPTIBLE TRAJECTORY
-# FIX: Auto Mode Detection at Startup
+# Modified for: FREE WHEEL IN MANUAL (STEER DISABLE), ROBUSTNESS & SAFETY
 
 import os
+import json
 import time
 import threading
 import argparse
 from dotenv import load_dotenv
+import paho.mqtt.client as mqtt
 
-# Import de vos modules
 from CAN_system.CANSystem_p import CANSystem
 from .DualMotorController import DualMotorController
 from .SteerController import SteerController
 
+# Load environment variables
 load_dotenv()
 
+# MQTT settings from .env
+# MQTT_BROKER_URL = os.getenv("MQTT_BROKER_URL")
+# MQTT_USERNAME = os.getenv("MQTT_USERNAME")
+# MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
+# MQTT_CLIENT_ID = os.getenv("MQTT_CLIENT_ID")
+# MQTT_TOPIC = os.getenv("MQTT_COMMAND_BASE")
+
 # --- CONSTANTES ---
-MAX_TORQUE = 60.0
-TORQUE_SCALE = MAX_TORQUE / 1023.0
-STAY_ERROR_MODE_SLEEP = 5.0 # Temps d'attente avant de retenter après une erreur
+MAX_TORQUE = 8.0        # Couple Max
+MIN_START_TORQUE = 5.0  # Boost au démarrage pour vaincre l'inertie
+STAY_ERROR_MODE_SLEEP = 5.0
 BTN_AUTO_MODE = 0
 BTN_MANUAL_MODE = 1
 
-# Paramètres de Robustesse
-TORQUE_DEADBAND = 0.5   # Evite de spammer le moteur pour des petits changements
-MAX_RETRIES = 3         # Nombre d'essais en cas d'erreur de com (bruit électrique)
-RETRY_DELAY = 0.05      # Temps d'attente entre deux essais (50ms)
+# Paramètres Robustesse
+TORQUE_DEADBAND = 0.5   
+MAX_RETRIES = 3         
+RETRY_DELAY = 0.05      
+
+# Constants for AUTO mode
+MAX_AUTO_SPEED = 30.0  # km/h maximum
+TORQUE_AT_MAX_SPEED = 15.0  # Nm at max speed
 
 class OBU:
     def __init__(self, verbose=False):
@@ -36,10 +48,7 @@ class OBU:
         self.state = None
         self.running = True
 
-        # Flag pour savoir si l'init a réussi ou échoué
         self.motors_initialized = False
-
-        # 1. LE VERROU (MUTEX)
         self.motor_lock = threading.Lock()
 
         self.canSystem = CANSystem(verbose=self.verbose, device_name='OBU')
@@ -53,14 +62,44 @@ class OBU:
         self.btn_auto_manu = None
         self.btn_reverse   = None
 
+        self.btn_reverse = 1 
+
         self.canSystem.start_listening()
 
         self._brake_ready_evt = threading.Event()
         self._steer_ready_evt = threading.Event()
         self._motor_ready_evt = threading.Event()
 
-        # Démarrage
         self._change_mode("INITIALIZE")
+
+    # === MQTT Callbacks ===
+    # def on_mqtt_connect(self, client, userdata, flags, rc):
+    #     print(f"[MQTT] Connected with result code {rc}")
+    #     client.subscribe(MQTT_TOPIC)
+
+    # def on_mqtt_disconnect(self, client, userdata, reason_code, properties):
+    #     try:
+    #         rc_val = int(reason_code)
+    #     except Exception:
+    #         rc_val = reason_code
+    #     print(f"[MQTT] Disconnected (reason_code={rc_val})")
+
+    #     self.motors.set_torque(0.0)
+    #     self.mqtt_client.on_mqtt_connect()
+
+    # def on_mqtt_message(self, client, userdata, msg):
+    #     try:
+    #         data = json.loads(msg.payload.decode("utf-8"))
+    #         throttle = float(data["vector"]["throttle"])
+    #         steering = float(data["vector"]["steering"])
+    #         ts = int(data["ts"])
+            
+    #         self.last_throttle = throttle
+    #         self.last_steering = steering
+    #         self.last_ts = ts
+    #         self.apply_gamepad_command(throttle, steering)
+    #     except Exception as e:
+    #         print(f"[MQTT] Command handling failed: {e}")
 
     # === CAN message Reception ===
     def on_can_message(self, _, messageType, data):
@@ -69,10 +108,10 @@ class OBU:
             case "steer_rdy": self._handle_steer_ready()
             case "accel_pedal": self._handle_accel_pedal(data)
             case "brake_enable": self.shutdown()
-            case "bouton_park": print("PARK not implemented")
+            case "bouton_park": self._handle_bouton_reverse(data)
             case "bouton_auto_manu": self._handle_bouton_auto_manu(data)
-            case "bouton_on_off": self._handle_bouton_reverse(data)
-            case "bouton_reverse": self._handle_bouton_reverse(data)
+            case "bouton_on_off": self._handle_bouton_on_off(data)
+            # case "bouton_reverse": self._handle_bouton_reverse(data)
             case "steer_pos_real": self.steer.on_feedback(data)
             case "steer_target":
                 if self.mode == "AUTO": self.steer.set_target(data)
@@ -98,48 +137,72 @@ class OBU:
     def _handle_accel_pedal(self, data):
         if self.mode != "MANUAL": return
         try:
-            val = float(data) * TORQUE_SCALE
+            raw_val = float(data)
+            # Calcul du couple avec boost
+            if raw_val > 5.0:
+                ratio = raw_val / 1023.0
+                if ratio > 1.0: ratio = 1.0
+                val = MIN_START_TORQUE + (ratio * (MAX_TORQUE - MIN_START_TORQUE))
+            else:
+                val = 0.0
             self._safe_set_torque(val)
         except: pass
 
-    def _handle_bouton_reverse(self, data):
-        try:
-            val = int(data)
-            self.btn_reverse = val
-            # Changement de direction autorisé uniquement si pas en init
-            if self.mode not in ["INITIALIZE", "ERROR", "RESTART"]:
-                self._apply_direction_from_button()
-        except: pass
+    def _handle_bouton_on_off(self, data):
+        pass # à coder        
 
     def _handle_bouton_auto_manu(self, data):
         try:
             val = int(data)
-            # Log pour debug
-            if self.btn_auto_manu != val:
-                print(f"[OBU] Button AUTO/MANU changed to {val}")
-            
             self.btn_auto_manu = int(data)
-            
             if self.mode not in ["INITIALIZE", "ERROR", "RESTART"]:
                 newMode = "MANUAL" if int(data) == 1 else "AUTO"
-                # On ne change de mode que si c'est différent de l'actuel
                 if self.mode != newMode:
                     self._change_mode(newMode)
         except: pass
+
+    def _handle_bouton_reverse(self, data):
+        """
+        Transforme le bouton poussoir PARK en interrupteur à mémoire (Toggle).
+        Appui (1) -> Change de sens (Avant <-> Arrière).
+        Relâche (0) -> Ne fait rien.
+        """
+        try:
+            val = int(data)
+            
+            # On agit UNIQUEMENT sur l'appui (Front Montant = 1)
+            if val == 1:
+                # 1. On inverse l'état actuel mémorisé
+                # Si c'était 1 (Avant) -> ça devient 0 (Arrière)
+                # Si c'était 0 (Arrière) -> ça devient 1 (Avant)
+                self.btn_reverse = 0 if self.btn_reverse == 1 else 1
+                
+                direction_name = "FORWARD" if self.btn_reverse == 1 else "REVERSE"
+                print(f"[OBU] PARK BUTTON PRESSED -> Toggling Direction to {direction_name}")
+
+                # 2. Si on est en manuel, on applique le changement immédiatement
+                if self.mode == "MANUAL":
+                    self._apply_direction_from_button()
+                    
+        except Exception as e:
+            print(f"[OBU] Error Toggle Reverse: {e}")
+
     # === Mode Management ===
     def _change_mode(self, newMode):
-        # SÉCURITÉ : Si on quitte le mode AUTO, on force l'arrêt immédiat.
+        # SECURITE SORTIE AUTO
         if self.mode == "AUTO" and newMode != "AUTO":
-            print("[OBU] Exiting AUTO mode -> SAFETY STOP")
+            print("\n!!! EXITING AUTO MODE -> SAFETY STOP !!!\n")
             self._safe_set_torque(0.0)
 
-        # Protection : On ne peut pas passer en START/AUTO/MANUAL si les moteurs sont HS
+        # Protection Moteurs HS
         if newMode in ["START", "AUTO", "MANUAL"] and not self.motors_initialized:
             print(f"[OBU] CANNOT ENTER {newMode}: Motors not initialized -> Going to ERROR")
             threading.Thread(target=self._change_mode, args=("ERROR",)).start()
             return
 
-        print(f"[OBU] Changing Mode: {self.mode} -> {newMode}")
+        print(f"\n==========================================")
+        print(f"=== ENTERING MODE: {newMode} ===")
+        print(f"==========================================\n")
         self.mode = newMode
 
         match newMode:
@@ -152,39 +215,52 @@ class OBU:
                 self._change_mode("START")
 
             case "START":
-                # Vérification Stricte
                 if not self.motors_initialized:
-                    print("[OBU] START rejected: Motors Missing.")
                     self._change_mode("ERROR")
                     return
-
                 self._enter_start_mode()
                 
-                # --- LOGIQUE CORRIGÉE ---
                 if self.btn_auto_manu == BTN_AUTO_MODE:
-                    print(f"[OBU] Switch detected as AUTO ({self.btn_auto_manu}) -> GOING AUTO")
+                    print(f"[OBU] Switch is AUTO -> GOING AUTO")
                     self._change_mode("AUTO")
                 else:
-                    # Si c'est MANUEL (1) ou INCONNU (None), on va en MANUEL par sécurité
-                    print(f"[OBU] Switch is MANUAL or UNKNOWN ({self.btn_auto_manu}) -> GOING MANUAL")
+                    print(f"[OBU] Switch is MANUAL/UNKNOWN -> GOING MANUAL")
                     self._change_mode("MANUAL")
 
             case "RESTART":
-                print("[OBU] ENTER: RESTART")
                 self.canSystem.can_send("BRAKE", "restart", 0)
                 self.canSystem.can_send("STEER", "restart", 0)
                 time.sleep(1.0)
                 self._change_mode("INITIALIZE")
 
             case "MANUAL":
-                print("[OBU] ENTER: MANUAL")
+                # --- GESTION ROUE LIBRE (FREE WHEEL) ---
+                print("[OBU] [DEBUG] Setting STEER to FREE WHEEL (Enable=0)...")
+                
+                # 1. Désactiver le PID logiciel
                 self.steer.enable(False)
-                self._safe_set_torque(0.0) 
+                
+                # 2. Forcer le message CAN "Désactiver Moteur"
+                # On l'envoie pour être sûr que le moteur coupe son courant (pas de résistance)
+                self.canSystem.can_send("STEER", "steer_enable", 0)
+                
+                # 3. Sécurité Moteur Propulsion
+                self._safe_set_torque(0.0)
+                
+                # 4. Relâcher le frein (pour pouvoir pousser la voiture si besoin)
+                print("[OBU] [DEBUG] Releasing Brake...")
+                self.apply_release_brake()
+                
+                # 5. Appliquer la direction (Avant/Arrière) choisie par le bouton
                 self._apply_direction_from_button()
 
             case "AUTO":
-                print("[OBU] ENTER: AUTO")
+                # --- GESTION ASSERVISSEMENT ---
+                print("[OBU] [DEBUG] Activating STEER Control (Enable=1)...")
                 self.steer.enable(True)
+                # Redondance
+                self.canSystem.can_send("STEER", "steer_enable", 1)
+
                 self._safe_set_torque(0.0)
                 threading.Thread(target=self.apply_trajectory, daemon=True).start()
 
@@ -200,12 +276,12 @@ class OBU:
             case _:
                 self._change_mode("OFF")
 
-    # === Initialisation et Attente ===
+    # === Initialisation ===
     def _wait_for_ready(self):
         print("[OBU] Waiting for components (max 60s)...")
         events = {"BRAKE": self._brake_ready_evt, "STEER": self._steer_ready_evt, "MOTOR": self._motor_ready_evt}
         pending = set(events.keys())
-        timeout = time.time() + 60 
+        timeout = time.time() + 20 
         
         while pending and time.time() < timeout:
             for name in list(pending):
@@ -236,8 +312,12 @@ class OBU:
         if "steer_rdy" in self.readyComponents:
             self.canSystem.can_send("STEER", "start", 0)
 
-    # === Gestion État (Avant/Arrière) ===
+    # === Gestion Direction ===
     def _change_state(self, newState):
+        print(f"[OBU] Changing Direction: {self.state} -> {newState}")
+        if self.state is not None and self.state != newState:
+             self._safe_set_torque(0.0)
+             time.sleep(0.1)
         self.state = newState
         if newState == "FORWARD": self._execute_motor_command("set_forward")
         elif newState == "REVERSE": self._execute_motor_command("set_reverse")
@@ -248,15 +328,12 @@ class OBU:
         if self.btn_reverse is not None:
             desired_state = "FORWARD" if self.btn_reverse == 1 else "REVERSE"
         
-        # On applique l'état si différent ou si pas encore défini (None)
         if self.state != desired_state or self.state is None:
+            print(f"[OBU] Applying Direction: {desired_state}")
             self._change_state(desired_state)
 
-    # === CŒUR DU SYSTÈME : COMMANDE MOTEUR BLINDÉE ===
+    # === Commande Moteur ===
     def _execute_motor_command(self, command_type, value=None):
-        """
-        Gère l'envoi d'ordres aux moteurs avec Lock et Retries.
-        """
         if not self.motors: 
             if self.mode not in ["ERROR", "RESTART", "INITIALIZE"]:
                 self._change_mode("ERROR")
@@ -270,7 +347,7 @@ class OBU:
                     elif command_type == "set_forward": self.motors.set_forward()
                     elif command_type == "set_reverse": self.motors.set_reverse()
                     elif command_type == "stop": self.motors.stop_motor()
-                    return # Succès
+                    return 
                 except Exception as e:
                     attempts += 1
                     print(f"[OBU] UART Fail ({attempts}/{MAX_RETRIES}): {e}")
@@ -280,7 +357,6 @@ class OBU:
             threading.Thread(target=self._change_mode, args=("ERROR",)).start()
 
     def _safe_set_torque(self, torque_val):
-        # Anti-flood
         if abs(torque_val - self.last_torque_sent) < TORQUE_DEADBAND and torque_val != 0.0: return
         self._execute_motor_command("set_torque", torque_val)
         self.last_torque_sent = torque_val
@@ -298,9 +374,9 @@ class OBU:
         try:
             if not self._responsive_sleep(1.0): return
             self._execute_motor_command("set_forward")
-            self._safe_set_torque(60.0)
+            self._safe_set_torque(MAX_TORQUE) 
             
-            if not self._responsive_sleep(30.0): return
+            if not self._responsive_sleep(6.0): return
             self._safe_set_torque(0.0)
 
             self.apply_extend_brake()
@@ -311,9 +387,9 @@ class OBU:
 
             if not self._responsive_sleep(1.0): return
             self._execute_motor_command("set_reverse")
-            self._safe_set_torque(60.0)
+            self._safe_set_torque(MAX_TORQUE)
             
-            if not self._responsive_sleep(30.0): return
+            if not self._responsive_sleep(6.0): return
             self._safe_set_torque(0.0)
 
             self.apply_extend_brake()
@@ -342,7 +418,9 @@ class OBU:
             if self.motors:
                 self.motors.stop_motor()
         except: pass
-        try: self.steer.enable(False)
+        try: 
+            self.steer.enable(False)
+            self.canSystem.can_send("STEER", "steer_enable", 0)
         except: pass
 
     def shutdown(self):

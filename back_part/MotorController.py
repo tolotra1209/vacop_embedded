@@ -76,6 +76,7 @@ class MotorController:
         self._print("[MOTOR] Communication established!")
 
     def _ensure_connected(self):
+        
         if self.mySolo is None or not self.connected:
             raise RuntimeError(f"[{self.node}] ERROR: motor not connected to SOLO")
 
