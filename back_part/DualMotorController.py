@@ -21,6 +21,20 @@ class DualMotorController:
         if self.m1 is None and self.m2 is None:
             raise RuntimeError("No motor could be initialized (m1 and m2 failed).")
 
+    def display_torque(self):
+        if self.m1: 
+            self.m1.torque, self.m1.error = self.m1.display_torque()
+        if self.m2: 
+            self.m2.torque, self.m2.error = self.m2.display_torque()
+        return (self.m1.torque if self.m1 else None, self.m2.torque if self.m2 else None)        
+    
+    def display_speed(self):
+        if self.m1: 
+            self.m1.speed, self.m1.error = self.m1.display_speed()
+        if self.m2: 
+            self.m2.speed, self.m2.error = self.m2.display_speed()
+        return (self.m1.speed if self.m1 else None, self.m2.speed if self.m2 else None)
+        
     def _print(self, *args, **kwargs):
         if self.verbose:
             print("[DualMotorController]", *args, **kwargs)

@@ -149,8 +149,10 @@ class MotorController:
     # ---------- FEEDBACK ----------
     def display_torque(self):
         torque, error = self.mySolo.get_quadrature_current_iq_feedback()
-        print(f"[{self.node}] Measured Iq/Torque [A]: {torque} | Error: {error}")
+        #print(f"[{self.node}] Measured Iq/Torque [A]: {torque} | Error: {error}")
+        return torque, error
 
     def display_speed(self):
         speed, error = self.mySolo.get_speed_feedback()
-        print(f"[{self.node}] Motor Speed [RPM]: {speed} | Error: {error}")
+        #print(f"[{self.node}] Motor Speed [RPM]: {speed} | Error: {error}")
+        return speed, error

@@ -70,6 +70,9 @@ class OBU:
         self._steer_ready_evt = threading.Event()
         self._motor_ready_evt = threading.Event()
 
+        self.shutdown_acks = set()
+        self.shutdown_evt = threading.Event()
+
         self._change_mode("INITIALIZE")
 
     # === MQTT Callbacks ===
@@ -115,6 +118,14 @@ class OBU:
             case "steer_pos_real": self.steer.on_feedback(data)
             case "steer_target":
                 if self.mode == "AUTO": self.steer.set_target(data)
+            case "ack_shutdown":
+                if int(data) == 0:
+                    print(f"[OBU] ack_shutdown received from {device_id}")
+                    self.shutdown_acks.add(device_id)
+
+                    if {"BRAKE", "STEER"} <= self.shutdown_acks:
+                        print("[OBU] All shutdown ACK received")
+                        self.shutdown_evt.set()
             case _: pass
 
     # === CAN Handlers ===
@@ -149,7 +160,32 @@ class OBU:
         except: pass
 
     def _handle_bouton_on_off(self, data):
-        pass # à coder        
+        val = int(data)
+
+        if val == 0:  # OFF
+            print("[OBU] OFF detected → shutdown sequence")
+
+            self.shutdown_acks.clear()
+            self.shutdown_evt.clear()
+
+            # Envoi shutdown
+            self.canSystem.can_send("BRAKE", "shutdown", 1)
+            self.canSystem.can_send("STEER", "shutdown", 1)
+
+            print("[OBU] Waiting for shutdown ACKs...")
+
+            # Attente ACK (timeout sécurité)
+            if self.shutdown_evt.wait(timeout=3.0):
+                print("[OBU] All ACK received → shutting down OBU")
+            else:
+                print("[OBU] Timeout waiting ACK → forced shutdown")
+
+            # Sécurité OBU
+            self.stop_all()
+            time.sleep(0.2)
+
+            os.system("sudo shutdown -h now")
+            # pass # à coder        
 
     def _handle_bouton_auto_manu(self, data):
         try:
@@ -306,6 +342,10 @@ class OBU:
             self.motors_initialized = False
             self._motor_ready_evt.set()
 
+    def display_speed(self):
+        speed1, speed2 = self.motors.display_speed()        
+        print(f"[OBU] Measured RPM: {-speed1}, {speed2}")
+
     def _enter_start_mode(self):
         self.canSystem.can_send("BRAKE", "start", 0)
         time.sleep(0.2)
@@ -438,11 +478,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument('-v', '--verbose', action='store_true')
     args = parser.parse_args()
-
+    TICK = 0.05
     try:
         obu = OBU(verbose=args.verbose)
         while obu.running:
-            time.sleep(1)
+            obu.display_speed()
+            time.sleep(TICK)
     except KeyboardInterrupt:
         print("\nKeyboardInterrupt -> Stopping.")
         obu.shutdown()
