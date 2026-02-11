@@ -25,8 +25,7 @@ load_dotenv()
 # MQTT_TOPIC = os.getenv("MQTT_COMMAND_BASE")
 
 # --- CONSTANTES ---
-MAX_TORQUE = 8.0        # Couple Max
-MIN_START_TORQUE = 5.0  # Boost au démarrage pour vaincre l'inertie
+MAX_TORQUE = 30.0       
 STAY_ERROR_MODE_SLEEP = 5.0
 BTN_AUTO_MODE = 0
 BTN_MANUAL_MODE = 1
@@ -35,10 +34,6 @@ BTN_MANUAL_MODE = 1
 TORQUE_DEADBAND = 0.5   
 MAX_RETRIES = 3         
 RETRY_DELAY = 0.05      
-
-# Constants for AUTO mode
-MAX_AUTO_SPEED = 30.0  # km/h maximum
-TORQUE_AT_MAX_SPEED = 15.0  # Nm at max speed
 
 class OBU:
     def __init__(self, verbose=False):
@@ -153,7 +148,7 @@ class OBU:
             if raw_val > 5.0:
                 ratio = raw_val / 1023.0
                 if ratio > 1.0: ratio = 1.0
-                val = MIN_START_TORQUE + (ratio * (MAX_TORQUE - MIN_START_TORQUE))
+                val = ratio * MAX_TORQUE 
             else:
                 val = 0.0
             self._safe_set_torque(val)
@@ -482,7 +477,7 @@ if __name__ == "__main__":
     try:
         obu = OBU(verbose=args.verbose)
         while obu.running:
-            obu.display_speed()
+            #obu.display_speed()
             time.sleep(TICK)
     except KeyboardInterrupt:
         print("\nKeyboardInterrupt -> Stopping.")
